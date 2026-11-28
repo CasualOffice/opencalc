@@ -151,8 +151,12 @@ failure that is invisible until the day it publishes something nobody meant to.
 | --- | --- | --- |
 | `sdk-v*` | `@opencalc/sheet`, `@opencalc/engine`, `@opencalc/react` on npm | [`release-sdk.yml`](../.github/workflows/release-sdk.yml) |
 | `engine-v*` | the `casual-calc-*` crates on crates.io | reserved |
-| `desktop-v*` | the Tauri desktop app | reserved |
-| `server-v*` | the collaboration server | reserved |
+| `desktop-v*` | the Tauri desktop app | [`release-desktop.yml`](../.github/workflows/release-desktop.yml) |
+| `server-v*` | the `casualoffice/calc`, `calc-host` and `wopi` images on Docker Hub | [`release-images.yml`](../.github/workflows/release-images.yml) |
+
+Each namespace releases only its own artefact, so tagging `desktop-v0.0.4`
+leaves the Docker Hub images where the last `server-v*` tag put them, `latest`
+included. A release meant to move both needs both tags.
 
 ```sh
 git tag sdk-v0.0.0
