@@ -46,6 +46,22 @@ we are pre-1.0 a rename is a minor version. Pin what you test against.
 
 ## Unreleased
 
+### 2026-11-28 — The self-hosting page says the stack builds
+
+**Fixed**
+
+- **The self-hosting page said `docker compose up` pulls published images**
+  (DEP-27, #327). No service in either compose file names an image, so the
+  stack builds from the checkout; the page and the landing page now run
+  `docker compose up --build`, as the README does, and say that the Docker Hub
+  images come from `server-v*` tags and can be behind `main`. The
+  `casualoffice/calc-host` overview no longer calls a lone `docker run` the
+  whole product — without the collaboration server the editor stays on
+  *connecting* — and names `OPENCALC_STORE` and `OPENCALC_COLLAB_WS` instead of
+  two variables the host never read. `check-deploy-docs` now checks the page's
+  compose commands against the compose files and the registry overviews'
+  variables against the servers.
+
 ### 2026-10-14 — The Excel shell
 
 **Changed**
