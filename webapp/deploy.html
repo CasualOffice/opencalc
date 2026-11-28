@@ -112,17 +112,23 @@
 <pre><span class="c"># from a clone of the repository</span>
 cp .env.example .env
 <span class="c"># change OPENCALC_SHARED_SECRET — the file ships with a value the server refuses</span>
-docker compose up
+docker compose up --build
 open http://localhost:8080</pre>
         <p>
-          The images are published, so this pulls rather than builds:
-          <code>casualoffice/calc</code> is the collaboration server,
-          <code>casualoffice/calc-host</code> serves the editor and keeps the
-          documents, and <code>casualoffice/wopi</code> is the adapter for a host
-          that speaks WOPI. Each is multi-arch, and each ships an SBOM and a
-          build-provenance attestation naming the repository, workflow and commit
-          it was built from — so what you pull can be traced to what is here.
-          Add <code>--build</code> to build from your own checkout instead.
+          The compose file <b>builds from your checkout</b> — none of its services
+          names a published image — so the first run compiles the servers and
+          takes several minutes, and <code>--build</code> makes a later run pick up
+          what <code>git pull</code> brought in rather than reusing the last build.
+          Released images are also on Docker Hub: <code>casualoffice/calc</code> is
+          the collaboration server, <code>casualoffice/calc-host</code> serves the
+          editor and keeps the documents, and <code>casualoffice/wopi</code> is the
+          adapter for a host that speaks WOPI. Each is multi-arch, and each ships an
+          SBOM and a build-provenance attestation naming the repository, workflow
+          and commit it was built from. They are published from a
+          <code>server-v*</code> release tag, not from every commit, so they can be
+          behind <code>main</code>. And <code>calc-host</code> on its own is not the
+          whole product: without <code>casualoffice/calc</code> and a proxy putting
+          both on one origin, the editor opens and stays on <i>connecting</i>.
         </p>
         <p>
           New spreadsheet → <b>Share</b> → send the link to somebody else. You are both
@@ -164,10 +170,10 @@ open http://localhost:8080</pre>
           Two stacks, both <code>docker compose up</code>.
         </p>
 <pre><span class="c"># one collaboration node — what most deployments should run</span>
-docker compose up                                     <span class="c"># :8080</span>
+docker compose up --build                                <span class="c"># :8080</span>
 
 <span class="c"># two nodes behind a proxy, coordinating through Redis</span>
-docker compose -f docker-compose.cluster.yml up       <span class="c"># :8090</span></pre>
+docker compose -f docker-compose.cluster.yml up --build  <span class="c"># :8090</span></pre>
         <p>
           The cluster buys horizontal capacity, not correctness. Standalone is a
           first-class mode and not a degraded one, which is a deliberate architectural
@@ -628,7 +634,7 @@ users  =  GB × 3 ÷ ((average cells × 84 bytes + 190 KB) × 1.2)</pre>
           administrator pastes one URL into their settings and OpenCalc appears in the
           editor list.
         </p>
-<pre>docker compose --profile wopi up -d
+<pre>docker compose --profile wopi up -d --build
 <span class="c"># then give your file store:</span>
 https://your-host/hosting/discovery</pre>
         <p>
