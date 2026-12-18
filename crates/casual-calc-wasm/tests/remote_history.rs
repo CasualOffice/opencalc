@@ -149,3 +149,110 @@ fn same_cell_overwrite_keeps_the_existing_undo_policy() {
     assert_eq!(session_cell_input(0, 4, 0), "");
     collab_end();
 }
+
+#[test]
+fn restored_row_and_its_cells_follow_a_peer_insert_at_the_same_boundary() {
+    let edits = peer(|| {
+        session_insert_rows(0, 0, 1).unwrap();
+        session_set_cell(0, 0, 0, "99").unwrap();
+    });
+    session_set_cell(0, 0, 0, "11").unwrap();
+    session_set_cell(0, 1, 0, "22").unwrap();
+    session_clear_history();
+    session_delete_rows(0, 0, 1).unwrap();
+    let mine = flush();
+    collab_acknowledge(mine.seq as f64, 3.0);
+    receive(&edits);
+    let values = || [0, 1, 2].map(|row| session_cell_input(0, row, 0));
+    session_undo().unwrap();
+    assert_eq!(values(), ["99", "11", "22"]);
+    let undo = flush();
+    session_redo().unwrap();
+    assert_eq!(values(), ["99", "22", ""]);
+    collab_end();
+    session_new();
+    collab_begin(3.0, 0.0);
+    receive(&mine);
+    receive(&edits);
+    receive(&undo);
+    assert_eq!(values(), ["99", "11", "22"]);
+    collab_end();
+}
+
+#[test]
+fn restored_columns_follow_a_wider_peer_insert() {
+    let edits = peer(|| {
+        session_insert_columns(0, 1, 2).unwrap();
+        session_set_cell(0, 0, 1, "99").unwrap();
+        session_set_cell(0, 0, 2, "88").unwrap();
+    });
+    session_set_cell(0, 0, 1, "11").unwrap();
+    session_set_cell(0, 0, 2, "22").unwrap();
+    session_delete_columns(0, 1, 1).unwrap();
+    let mine = flush();
+    collab_acknowledge(mine.seq as f64, 3.0);
+    receive(&edits);
+    session_undo().unwrap();
+    assert_eq!(
+        [1, 2, 3, 4].map(|col| session_cell_input(0, 0, col)),
+        ["99", "88", "11", "22"]
+    );
+    collab_end();
+}
+
+fn undo_across_tabs(grouped: bool, target: usize, expected: &str) {
+    session_new();
+    session_add_sheet().unwrap();
+    session_add_sheet().unwrap();
+    for (index, name) in ["S", "T", "U"].iter().enumerate() {
+        session_rename_sheet(index, name).unwrap();
+    }
+    session_set_cell(0, 0, 1, "=T!$A$1").unwrap();
+    let base = session_snapshot().unwrap();
+    collab_begin(1.0, 0.0);
+    let insert_tab = || {
+        if grouped {
+            session_add_sheet().unwrap();
+            session_move_sheet(3, 1).unwrap();
+        } else {
+            session_duplicate_sheet(0).unwrap();
+        }
+    };
+    session_set_cell(0, 0, 1, "42").unwrap();
+    insert_tab();
+    let init = flush();
+    collab_acknowledge(init.seq as f64, init.ops.len() as f64);
+    session_insert_rows(target, 0, 1).unwrap();
+    let edits = flush();
+    collab_end();
+    session_load_snapshot(&base).unwrap();
+    collab_begin(2.0, 0.0);
+    let mark = session_undo_mark();
+    session_set_cell(0, 0, 1, "42").unwrap();
+    insert_tab();
+    if grouped {
+        assert!(session_group_undo_since(mark));
+    }
+    let mine = flush();
+    collab_acknowledge(mine.seq as f64, mine.ops.len() as f64);
+    receive(&edits);
+    if !grouped {
+        session_undo().unwrap();
+    }
+    session_undo().unwrap();
+    assert_eq!(session_sheet_names(), r#"["S","T","U"]"#);
+    assert_eq!(session_cell_input(0, 0, 1), expected);
+    collab_end();
+}
+
+#[test]
+fn older_inverse_uses_the_tab_order_after_removing_a_middle_tab() {
+    undo_across_tabs(false, 3, "=T!$A$1");
+    undo_across_tabs(false, 2, "=T!$A$2");
+}
+
+#[test]
+fn grouped_inverse_tracks_tab_order_between_its_members() {
+    undo_across_tabs(true, 3, "=T!$A$1");
+    undo_across_tabs(true, 2, "=T!$A$2");
+}

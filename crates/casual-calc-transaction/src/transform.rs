@@ -484,7 +484,7 @@ fn transform_inner(
         (Some(a), Some(b)) if a != b => {
             return match band {
                 Some(band) if carries_formula(subject) => {
-                    rebase_onto_band(subject, band, sheets, formulas)
+                    rebase_onto_band(subject, band, side, sheets, formulas)
                 }
                 _ => Ok(subject.clone()),
             };
@@ -505,7 +505,7 @@ fn transform_inner(
         return Ok(resolve_contention(&renamed, against, side));
     };
 
-    rebase_onto_band(subject, band, sheets, formulas)
+    rebase_onto_band(subject, band, side, sheets, formulas)
 }
 
 /// Whether an operation writes a cell that holds a formula.
@@ -1117,6 +1117,7 @@ pub(super) fn rebase_cell_formula(
 fn rebase_onto_band(
     subject: &Operation,
     band: Band,
+    side: Side,
     sheets: &SheetNames,
     formulas: &mut dyn FormulaTable,
 ) -> Result<Operation, TransformError> {
@@ -1190,14 +1191,14 @@ fn rebase_onto_band(
             // inserting a row does not move a column — so only the same axis needs
             // arithmetic.
             Operation::InsertRows { sheet, at, count } if band.axis == Axis::Row => {
-                rebase_insert(band, at, count).map_or_else(noop, |at| Operation::InsertRows {
+                rebase_insert(band, at, side).map_or_else(noop, |at| Operation::InsertRows {
                     sheet,
                     at,
                     count,
                 })
             }
             Operation::InsertColumns { sheet, at, count } if band.axis == Axis::Col => {
-                rebase_insert(band, at, count).map_or_else(noop, |at| Operation::InsertColumns {
+                rebase_insert(band, at, side).map_or_else(noop, |at| Operation::InsertColumns {
                     sheet,
                     at,
                     count,
@@ -1322,10 +1323,12 @@ fn rebase_onto_band(
 
 /// Where an insert at `at` lands after `band`, or `None` when the band swallowed
 /// the position it was inserting at.
-fn rebase_insert(band: Band, at: u32, _count: u32) -> Option<u32> {
+fn rebase_insert(band: Band, at: u32, side: Side) -> Option<u32> {
     if band.inserting {
-        // Ties shift. Both sides compute the same function, so both agree.
-        return Some(if at >= band.at { at + band.count } else { at });
+        // Only the later insertion moves on a tie. Otherwise the two bands
+        // cross when a batch restores the contents of its newly inserted lines.
+        let shift = at > band.at || (at == band.at && side == Side::Later);
+        return Some(if shift { at + band.count } else { at });
     }
     let end = band.at.saturating_add(band.count);
     if at > band.at && at < end {
