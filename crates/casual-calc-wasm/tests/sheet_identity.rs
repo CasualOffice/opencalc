@@ -1,6 +1,9 @@
 use casual_calc_model::Workbook;
-use casual_calc_transaction::session::{Commit, ServerSession};
-use casual_calc_transaction::{protocol::ClientMessage, session::Submission};
+use casual_calc_transaction::{
+    protocol::ClientMessage,
+    session::{Commit, ServerSession, Submission},
+    wire::WireOperation,
+};
 use casual_calc_wasm::*;
 
 fn flush() -> Submission {
@@ -63,45 +66,24 @@ fn copy_after_deletion_and_case_variants_get_fresh_names_and_ids() {
 #[test]
 fn two_optimistic_adds_match_server_order_resend_and_replay() {
     session_new();
-    let base = session_snapshot().unwrap();
-    let mut server = ServerSession::new();
-    let mut wb = Workbook::from_snapshot(&base).unwrap();
-    collab_begin(41.0, 0.0);
-    session_add_sheet().unwrap();
-    let first = flush();
-    collab_end();
-    session_load_snapshot(&base).unwrap();
-    collab_begin(42.0, 0.0);
-    session_add_sheet().unwrap();
-    session_set_cell(1, 0, 0, "27").unwrap();
-    session_add_sheet().unwrap();
-    session_set_cell(2, 0, 0, "51").unwrap();
-    session_duplicate_sheet(1).unwrap();
-    let second = flush();
-    let Commit::Applied { ops: earlier, .. } = server.commit(&mut wb, &first).unwrap() else {
-        panic!()
-    };
-    collab_receive(&serde_json::to_string(&earlier[0]).unwrap(), 1.0).unwrap();
-    let Commit::Applied { ops: later, .. } = server.commit(&mut wb, &second).unwrap() else {
-        panic!()
-    };
+    let (server, base, log) = concurrent_submissions(
+        || {
+            session_add_sheet().unwrap();
+        },
+        || {
+            session_add_sheet().unwrap();
+            session_set_cell(1, 0, 0, "27").unwrap();
+            session_add_sheet().unwrap();
+            session_set_cell(2, 0, 0, "51").unwrap();
+            session_duplicate_sheet(1).unwrap();
+        },
+    );
     assert_eq!(session_cell_input(2, 0, 0), "27");
     assert_eq!(session_cell_input(3, 0, 0), "27");
     assert_eq!(session_cell_input(4, 0, 0), "51");
-    let pending: Vec<ClientMessage> = serde_json::from_str(&collab_resend()).unwrap();
-    let ClientMessage::Submit(retry) = &pending[0] else {
-        panic!()
-    };
-    assert_eq!(retry.ops, later);
-    collab_end();
-    let expected = check_book();
-    assert_eq!(wb.to_snapshot().unwrap(), expected);
-    session_load_snapshot(&base).unwrap();
-    collab_begin(43.0, 0.0);
-    for (index, op) in earlier.iter().chain(later.iter()).enumerate() {
-        collab_receive(&serde_json::to_string(op).unwrap(), (index + 1) as f64).unwrap();
-    }
-    collab_end();
+    let expected = server.to_snapshot().unwrap();
+    assert_eq!(check_book(), expected);
+    replay(&base, &log);
     assert_eq!(check_book(), expected);
 }
 
@@ -158,4 +140,111 @@ fn third_insertion_follows_the_two_already_accepted_tabs() {
         );
         assert_eq!(check_book(), wb.to_snapshot().unwrap());
     }
+}
+
+fn concurrent_submissions(
+    first: impl FnOnce(),
+    second: impl FnOnce(),
+) -> (Workbook, Vec<u8>, Vec<WireOperation>) {
+    let base = session_snapshot().unwrap();
+    let mut server = ServerSession::new();
+    let mut wb = Workbook::from_snapshot(&base).unwrap();
+    collab_begin(11.0, 0.0);
+    first();
+    let a = flush();
+    collab_end();
+    session_load_snapshot(&base).unwrap();
+    collab_begin(22.0, 0.0);
+    second();
+    let b = flush();
+    let Commit::Applied { ops: mut log, .. } = server.commit(&mut wb, &a).unwrap() else {
+        panic!()
+    };
+    for (index, op) in log.iter().enumerate() {
+        collab_receive(&serde_json::to_string(op).unwrap(), (index + 1) as f64).unwrap();
+    }
+    let Commit::Applied { ops, .. } = server.commit(&mut wb, &b).unwrap() else {
+        panic!()
+    };
+    let pending: Vec<ClientMessage> = serde_json::from_str(&collab_resend()).unwrap();
+    let ClientMessage::Submit(retry) = &pending[0] else {
+        panic!()
+    };
+    assert_eq!(retry.ops, ops);
+    log.extend(ops);
+    collab_acknowledge(b.seq as f64, log.len() as f64);
+    collab_end();
+    (wb, base, log)
+}
+
+fn replay(base: &[u8], log: &[WireOperation]) {
+    session_load_snapshot(base).unwrap();
+    collab_begin(33.0, 0.0);
+    for (index, op) in log.iter().enumerate() {
+        collab_receive(&serde_json::to_string(op).unwrap(), (index + 1) as f64).unwrap();
+    }
+    collab_end();
+}
+
+#[test]
+fn conflict_keeps_preexisting_formula_bound_to_the_first_tab() {
+    session_new();
+    session_set_cell(0, 0, 0, "=Sheet2!A1").unwrap();
+    let (server, base, log) = concurrent_submissions(
+        || {
+            session_add_sheet().unwrap();
+            session_set_cell(1, 0, 0, "11").unwrap();
+        },
+        || {
+            session_add_sheet().unwrap();
+            session_set_cell(1, 0, 0, "22").unwrap();
+            session_set_cell(0, 0, 1, "=Sheet2!A1").unwrap();
+        },
+    );
+    let check = || {
+        assert_eq!(session_cell_input(0, 0, 0), "=Sheet2!A1");
+        assert_eq!(session_evaluate(0, "A1"), "11");
+        assert_eq!(session_cell_input(0, 0, 1), "=Sheet2!A1");
+        assert_eq!(session_evaluate(0, "B1"), "11");
+        assert_eq!(session_cell_input(2, 0, 0), "22");
+    };
+    check();
+    replay(&base, &log);
+    check();
+    session_load_snapshot(&server.to_snapshot().unwrap()).unwrap();
+    check();
+}
+
+#[test]
+fn long_copies_in_one_submission_reserve_distinct_conflict_names() {
+    session_new();
+    session_rename_sheet(0, &"x".repeat(31)).unwrap();
+    let copy_twice = || {
+        session_duplicate_sheet(0).unwrap();
+        session_duplicate_sheet(0).unwrap();
+    };
+    let (server, base, log) = concurrent_submissions(copy_twice, copy_twice);
+    let expected = server.to_snapshot().unwrap();
+    assert_eq!(check_book(), expected);
+    replay(&base, &log);
+    assert_eq!(check_book(), expected);
+}
+
+#[test]
+fn restore_keeps_names_that_a_retained_tab_temporarily_occupies() {
+    session_new();
+    session_add_sheet().unwrap();
+    session_set_cell(1, 0, 0, "17").unwrap();
+    session_set_cell(0, 0, 0, "=Sheet2!A1").unwrap();
+    let saved = Workbook::from_snapshot(&session_snapshot().unwrap()).unwrap();
+    session_delete_sheet(1).unwrap();
+    session_rename_sheet(0, "Sheet2").unwrap();
+    let mut live = Workbook::from_snapshot(&session_snapshot().unwrap()).unwrap();
+    let plan = casual_calc_transaction::restore::plan(&mut live, &saved);
+    casual_calc_transaction::apply(&mut live, plan.op).unwrap();
+    session_load_snapshot(&live.to_snapshot().unwrap()).unwrap();
+    assert_eq!(session_sheet_names(), r#"["Sheet1","Sheet2"]"#);
+    assert_eq!(session_cell_input(0, 0, 0), "=Sheet2!A1");
+    assert_eq!(session_evaluate(0, "A1"), "17");
+    check_book();
 }

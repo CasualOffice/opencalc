@@ -1272,7 +1272,11 @@ pub fn apply(workbook: &mut Workbook, op: Operation) -> Result<Operation, TxnErr
         }
         Operation::InsertSheet { index, mut sheet } => {
             let at = index.min(workbook.sheets.len());
-            prepare_sheet_insert(workbook, &mut sheet);
+            // A restore can insert a saved tab before its name is released
+            // by a retained one. Only a repeated ID needs repair on replay.
+            if workbook.sheets.iter().any(|s| s.id == sheet.id) {
+                prepare_sheet_insert(workbook, &mut sheet);
+            }
             workbook.sheets.insert(at, *sheet);
             Ok(Operation::RemoveSheet { index: at })
         }
@@ -1338,7 +1342,13 @@ pub fn apply(workbook: &mut Workbook, op: Operation) -> Result<Operation, TxnErr
             // Follow the rename in every cross-sheet reference (`Old!A1` ->
             // `New!A1`) so a referenced sheet's formulas don't silently break.
             // The inverse renames back and this same pass reverses the rewrite.
-            if previous != name {
+            if previous != name
+                && !workbook
+                    .sheets
+                    .iter()
+                    .enumerate()
+                    .any(|(i, s)| i != index && s.name.eq_ignore_ascii_case(&previous))
+            {
                 rename_sheet_in_formulas(workbook, &previous, &name);
             }
             Ok(Operation::RenameSheet {

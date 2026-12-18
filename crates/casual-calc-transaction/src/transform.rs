@@ -95,6 +95,8 @@
 //! outcome this layer must not produce: the two clients would diverge and
 //! nothing would say so.
 
+use std::borrow::Cow;
+
 use crate::{
     Operation, SheetFields,
     structural::{Axis, CarriedShift, ShiftKind},
@@ -419,9 +421,11 @@ fn transform_inner(
     if let Operation::Batch(members) = subject {
         let mut out = Vec::with_capacity(members.len());
         let mut other = against.clone();
+        let mut names = Cow::Borrowed(sheets);
         for member in members {
-            let rebased = transform_inner(member, &other, side, sheets, formulas)?;
-            other = transform_inner(&other, member, side.flip(), sheets, formulas)?;
+            let rebased = transform_inner(member, &other, side, &names, formulas)?;
+            other = transform_inner(&other, member, side.flip(), &names, formulas)?;
+            crate::sheet_identity::record_inserts(&mut names, &rebased);
             if !is_noop(&rebased) {
                 out.push(rebased);
             }
@@ -433,8 +437,10 @@ fn transform_inner(
         // members were applied in this order, so folding through them in that
         // order is already the composition.
         let mut current = subject.clone();
+        let mut names = Cow::Borrowed(sheets);
         for member in members {
-            current = transform_inner(&current, member, side, sheets, formulas)?;
+            current = transform_inner(&current, member, side, &names, formulas)?;
+            crate::sheet_identity::record_inserts(&mut names, member);
             if is_noop(&current) {
                 return Ok(noop());
             }
@@ -655,8 +661,8 @@ fn rebase_across_sheets(
                 if !sheet.name.eq_ignore_ascii_case(&peer.name) {
                     return Ok(rebased);
                 }
-                // The later tab already exists on its author. Rename it before
-                // inserting the earlier one so references follow the local tab.
+                // Insert the winner first. The shared name then still resolves
+                // when the optimistic tab yields it, so existing references stay put.
                 let later = match side {
                     Side::Earlier => &peer.name,
                     Side::Later => &sheet.name,
@@ -668,12 +674,10 @@ fn rebase_across_sheets(
                 match side {
                     Side::Later => sheet.name = name,
                     Side::Earlier => {
+                        let index = *other + usize::from(*index <= *other);
                         return Ok(Operation::Batch(vec![
-                            Operation::RenameSheet {
-                                index: *other,
-                                name,
-                            },
                             rebased,
+                            Operation::RenameSheet { index, name },
                         ]));
                     }
                 }
@@ -957,6 +961,13 @@ fn rebase_across_rename(
     }
     let refuse = || unsupported(subject, against);
     let old = sheets.get(*index).ok_or_else(refuse)?.0.clone();
+    if sheets
+        .iter()
+        .enumerate()
+        .any(|(i, (n, _))| i != *index && n.eq_ignore_ascii_case(&old))
+    {
+        return Ok(subject.clone());
+    }
     // **The snapshot already shows the new name, so the old one is unknowable.**
     // `RenameSheet` carries only the name it is moving *to*; the name it is
     // moving *from* is a fact about state, and the only place it can come from

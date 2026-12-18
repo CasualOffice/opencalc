@@ -856,7 +856,7 @@ impl ServerSession {
             .map(|wire| wire.localise(workbook))
             .collect();
 
-        let sheets = sheet_names(workbook);
+        let mut sheets = std::borrow::Cow::Owned(sheet_names(workbook));
         for op in &incoming {
             let mut current = op.clone();
             for committed in &mut history {
@@ -875,6 +875,9 @@ impl ServerSession {
             // already expressed in coordinates that include it. Rebasing it
             // here too would shift it a second time — which is exactly what a
             // two-operation chunk against concurrent history caught.
+            // Later operations in this submission must see the names already
+            // allocated, even when distinct long names truncate to one stem.
+            crate::sheet_identity::record_inserts(&mut sheets, &current);
             rebased.push(current);
         }
 

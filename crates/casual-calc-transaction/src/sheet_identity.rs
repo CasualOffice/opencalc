@@ -1,5 +1,7 @@
 //! Stable identities for created sheets and ordered insertions (COL-70).
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet};
+
+use crate::{Operation, transform::SheetNames};
 
 use casual_calc_model::{Id, Sheet, SheetId, Workbook};
 
@@ -85,4 +87,20 @@ fn with_suffix<'a>(
         }
     }
     unreachable!("a finite sheet list cannot occupy every suffix")
+}
+
+/// Keep newly allocated names visible to the rest of the same submission or batch.
+pub(super) fn record_inserts(names: &mut Cow<'_, SheetNames>, op: &Operation) {
+    match op {
+        Operation::InsertSheet { index, sheet } => {
+            let at = (*index).min(names.len());
+            names.to_mut().insert(at, (sheet.name.clone(), sheet.id));
+        }
+        Operation::Batch(members) => {
+            for member in members {
+                record_inserts(names, member);
+            }
+        }
+        _ => {}
+    }
 }
