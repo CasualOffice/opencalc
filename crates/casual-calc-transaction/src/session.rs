@@ -635,10 +635,26 @@ impl ClientSession {
         incoming: &WireOperation,
         revision: u64,
     ) -> Result<(), SessionError> {
+        self.receive_with_history(workbook, incoming, revision, None)
+    }
+
+    /// Receive a peer edit and move the host's undo and redo targets through
+    /// the same effective operation that lands on the optimistic workbook.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::receive`]. A refused arrival leaves history untouched.
+    pub fn receive_with_history(
+        &mut self,
+        workbook: &mut Workbook,
+        incoming: &WireOperation,
+        revision: u64,
+        history: Option<&mut crate::History>,
+    ) -> Result<(), SessionError> {
         if self.desynced {
             return Err(SessionError::Desynced);
         }
-        match self.merge(workbook, incoming, revision) {
+        match self.merge(workbook, incoming, revision, history) {
             Ok(()) => Ok(()),
             Err(error) => {
                 self.desynced = true;
@@ -654,6 +670,7 @@ impl ClientSession {
         workbook: &mut Workbook,
         incoming: &WireOperation,
         revision: u64,
+        history: Option<&mut crate::History>,
     ) -> Result<(), SessionError> {
         // Localised first, into this workbook's own tables, before it is
         // compared with anything local.
@@ -690,7 +707,10 @@ impl ClientSession {
             arriving = rebased_arrival;
         }
 
-        if !is_noop(&arriving) {
+        if let Some(history) = history.filter(|_| crate::history_rebase::moves_targets(&arriving)) {
+            apply(workbook, arriving.clone())?;
+            history.rebase(&arriving, &sheets, workbook);
+        } else if !is_noop(&arriving) {
             apply(workbook, arriving)?;
         }
 

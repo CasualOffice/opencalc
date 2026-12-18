@@ -304,8 +304,8 @@ pub fn collab_receive(wire: &str, revision: f64) -> Result<String, JsError> {
             let collab = collab
                 .as_mut()
                 .ok_or_else(|| JsError::new("not in a collaborative session"))?;
-            collab
-                .receive(session.workbook_mut(), &incoming, revision as u64)
+            session
+                .receive_remote(collab, &incoming, revision as u64)
                 .map_err(js)
         })
     })?;

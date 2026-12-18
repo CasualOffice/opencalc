@@ -1683,6 +1683,32 @@ impl WorkbookSession {
         self.history.can_redo()
     }
 
+    /// Apply a peer operation, keeping local history aligned with the workbook.
+    /// The caller controls the recalculation budget after receipt.
+    ///
+    /// # Errors
+    ///
+    /// Returns the collaboration session's error if the edit cannot be received.
+    pub fn receive_remote(
+        &mut self,
+        client: &mut casual_calc_transaction::session::ClientSession,
+        incoming: &casual_calc_transaction::wire::WireOperation,
+        revision: u64,
+    ) -> Result<(), casual_calc_transaction::session::SessionError> {
+        for op in self.take_applied() {
+            client.record(op);
+        }
+        client.receive_with_history(
+            &mut self.workbook,
+            incoming,
+            revision,
+            Some(&mut self.history),
+        )?;
+        self.source = None;
+        self.recalc.invalidate();
+        Ok(())
+    }
+
     /// Undo the last edit, then recalculate.
     ///
     /// **An undo is an edit**, and travels like one. It changes the document, so

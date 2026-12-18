@@ -1858,3 +1858,76 @@ fn insert_cells_and_a_concurrent_formula_converge_on_the_moved_cell() {
         observe(doc)
     );
 }
+
+#[test]
+fn refused_arrival_leaves_local_history_intact() {
+    let mut book = seed();
+    let mut history = crate::History::default();
+    let mut client = ClientSession::new(ClientId(1), 0);
+    let local = Operation::MoveColumns {
+        sheet: 0,
+        at: 1,
+        count: 3,
+        before: 7,
+    };
+    history.apply(&mut book, local.clone()).unwrap();
+    client.record(local);
+    let before = history.peek_undo().cloned();
+    let peer = WireOperation::of(
+        Operation::MoveColumns {
+            sheet: 0,
+            at: 2,
+            count: 1,
+            before: 0,
+        },
+        &book,
+    );
+    assert!(
+        client
+            .receive_with_history(&mut book, &peer, 1, Some(&mut history))
+            .is_err()
+    );
+    assert_eq!(history.peek_undo(), before.as_ref());
+    assert_eq!(client.revision(), 0);
+}
+
+#[test]
+fn unsupported_inverse_keeps_the_arrival_and_newer_undoable_entries() {
+    let mut book = seed();
+    let mut history = crate::History::default();
+    let mut client = ClientSession::new(ClientId(1), 0);
+    history.apply(&mut book, write(0, 0, 88.0)).unwrap();
+    history
+        .apply(
+            &mut book,
+            Operation::MoveColumns {
+                sheet: 0,
+                at: 4,
+                count: 3,
+                before: 1,
+            },
+        )
+        .unwrap();
+    history.apply(&mut book, write(0, 0, 99.0)).unwrap();
+    let peer = WireOperation::of(
+        Operation::MoveColumns {
+            sheet: 0,
+            at: 2,
+            count: 1,
+            before: 0,
+        },
+        &book,
+    );
+    client
+        .receive_with_history(&mut book, &peer, 1, Some(&mut history))
+        .unwrap();
+    assert_eq!(client.revision(), 1);
+    assert!(history.undo(&mut book).unwrap().is_some());
+    assert!(!history.can_undo());
+    let before = observe(&book);
+    assert!(history.undo(&mut book).is_err());
+    assert_eq!(observe(&book), before);
+    assert!(history.redo(&mut book).unwrap().is_some());
+    history.clear();
+    assert!(history.undo(&mut book).unwrap().is_none());
+}

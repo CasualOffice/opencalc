@@ -137,3 +137,24 @@ Undoing somebody *else's* operation is not in scope and is not offered: the
 stack is per-session and holds only what this session did. Selective undo
 ("undo that thing from ten minutes ago, not my last one") is a different feature
 with a different transform problem, and nothing here forecloses it.
+
+## Local history after a peer moves cells (COL-71, proposal)
+
+Rebase both stacks over the operation applied on this client after pending edits. Keep each stack in execution order. Preserve the existing same-cell policy and refuse unsafe history without refusing the remote edit.
+
+An inverse addresses the state above the next older inverse. Thread the
+arrival through those inverses newest first, starting again at the current
+state for redo. A deleted cell has no new address. A peer write alone does
+not move anything. No peer edit belongs on the local undo stack or outgoing
+log. The same rules apply across grouped local edits.
+
+A failed receive leaves both stacks intact. If the arrival succeeds but
+a stored inverse cannot be transformed, retain the safe newer entries.
+The inaccessible entry and its predecessors depend on a state that can no
+longer be reconstructed safely. Stop at that boundary and report the
+transform error on an explicit undo or redo. Clear the boundary with the
+stack. This leaves the remote edit in place without sending a stale inverse.
+
+The regression case starts with a local edit to A5. After a peer inserts
+above A5 and writes the new A5, undo and redo target A6. A third client
+replaying the committed edits must keep the peer's value at A5.
