@@ -28,6 +28,11 @@
 //!
 //! # What is not handled yet
 //!
+//! **Two concurrent insertions with the same sheet ID.** A pending sheet
+//! can already have cells and references. There is no operation to reassign
+//! its identity in place. New collaborative sheets use client-scoped IDs.
+//! Ordered replay, where the existing sheet always wins, is unambiguous.
+//!
 //! **Concurrent sheet reordering.** An ordinary edit follows its sheet across
 //! an insert, a remove or a move; what is refused is a [`Operation::MoveSheet`]
 //! being rebased across another sheet-level operation. A move is defined by the
@@ -636,10 +641,44 @@ fn rebase_across_sheets(
     let mut rebased = subject.clone();
     match &mut rebased {
         // An insertion position, not a sheet.
-        Operation::InsertSheet { index, .. } => match map_sheet_position(*index, against, side) {
-            Some(mapped) => *index = mapped,
-            None => return Err(unsupported(subject, against)),
-        },
+        Operation::InsertSheet { index, sheet } => {
+            *index = map_sheet_position(*index, against, side)
+                .ok_or_else(|| unsupported(subject, against))?;
+            if let Operation::InsertSheet {
+                index: other,
+                sheet: peer,
+            } = against
+            {
+                if sheet.id == peer.id {
+                    return Err(unsupported(subject, against));
+                }
+                if !sheet.name.eq_ignore_ascii_case(&peer.name) {
+                    return Ok(rebased);
+                }
+                // The later tab already exists on its author. Rename it before
+                // inserting the earlier one so references follow the local tab.
+                let later = match side {
+                    Side::Earlier => &peer.name,
+                    Side::Later => &sheet.name,
+                };
+                let name = crate::sheet_identity::concurrent_name(
+                    later,
+                    sheets.iter().map(|(n, _)| n.as_str()),
+                );
+                match side {
+                    Side::Later => sheet.name = name,
+                    Side::Earlier => {
+                        return Ok(Operation::Batch(vec![
+                            Operation::RenameSheet {
+                                index: *other,
+                                name,
+                            },
+                            rebased,
+                        ]));
+                    }
+                }
+            }
+        }
         // These name a sheet, and vanish with it — except that a rename does
         // not only touch the sheet it names. It rewrites every `Old!A1` in the
         // workbook, on every other sheet and in the defined names, so dropping

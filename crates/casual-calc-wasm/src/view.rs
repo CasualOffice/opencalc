@@ -45,8 +45,8 @@ pub fn session_add_sheet() -> Result<usize, JsError> {
         let mut guard = cell.borrow_mut();
         let session = guard.as_mut().ok_or_else(|| JsError::new("no session"))?;
         let n = session.workbook().sheets.len();
-        let id = SheetId(Id::from_parts(0x5348, 1000 + n as u64));
-        let sheet = Sheet::new(id, format!("Sheet{}", n + 1));
+        let mut sheet = Sheet::new(super::collab::new_sheet_id(n), format!("Sheet{}", n + 1));
+        casual_calc_transaction::prepare_sheet_insert(session.workbook(), &mut sheet);
         // Undoable, dirties the doc, and recalculates (a new name can resolve a
         // previously-#REF cross-sheet reference).
         session

@@ -462,3 +462,26 @@ existing op's **granularity** — a field mask, or element identity within a
 collection — adds no operation and no semantics. It makes an op say what it
 already meant. The commitment is against widening what can be done, not against
 describing it precisely.
+
+## Generated sheet identities after deletion and concurrent insertion (COL-70, proposal)
+
+Generate unused sheet names and IDs from the workbook. Scope collaborative IDs by client. Resolve competing auto-generated names using the existing order and rename operation. Keep accepted sheets stable when replaying repeated IDs.
+
+A sheet's tab position changes during ordinary edits. A count is a useful
+starting point for a default name, but cannot prove that the name or the
+identifier is free. The ordered insertion keeps the contested name. A later
+optimistic insertion gets the same replacement on the client and the server.
+Copies use `Name (2)` and concurrent inserts use `Name-2`. Keeping these
+sequences separate matters when a client has already duplicated its new tab
+and the server has yet to receive the copy. Both suffixes fit within the
+31 UTF-16 units available for a tab name.
+
+A repeated ID in an ordered log gets the next free value. Two unsequenced
+inserts with an identical ID cannot be resolved this way. Each peer already
+owns a different sheet with that ID and no operation can reassign it in
+place. The transform refuses this pair. A distinct client ID per participant
+prevents it for newly generated tabs. The wire and snapshot schemas stay
+unchanged. Existing invalid snapshots still fail validation.
+
+The regression tests cover deletion followed by add, copying, two and three
+concurrent authors, resend, log replay, snapshot validation and XLSX reload.

@@ -29,6 +29,8 @@ pub mod restore;
 pub mod session;
 #[cfg(test)]
 mod session_tests;
+mod sheet_identity;
+pub use sheet_identity::{prepare_sheet_insert, sheet_copy_name};
 mod structural;
 pub mod transform;
 #[cfg(test)]
@@ -1268,8 +1270,9 @@ pub fn apply(workbook: &mut Workbook, op: Operation) -> Result<Operation, TxnErr
                 restore: dropped,
             })
         }
-        Operation::InsertSheet { index, sheet } => {
+        Operation::InsertSheet { index, mut sheet } => {
             let at = index.min(workbook.sheets.len());
+            prepare_sheet_insert(workbook, &mut sheet);
             workbook.sheets.insert(at, *sheet);
             Ok(Operation::RemoveSheet { index: at })
         }

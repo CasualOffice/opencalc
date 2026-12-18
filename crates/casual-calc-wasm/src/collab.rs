@@ -9,6 +9,16 @@ use super::*;
 // the backoff — which is where a browser wants them, and which keeps this
 // testable without one.
 
+pub(super) fn new_sheet_id(len: usize) -> SheetId {
+    // The client namespace travels in the existing id, even on resend.
+    let namespace = COLLAB.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map_or(0x5348, |client| client.id().0)
+    });
+    SheetId(Id::from_parts(namespace, 1000 + len as u64))
+}
+
 thread_local! {
     /// This participant's view, once it has joined a document.
     static COLLAB: RefCell<Option<ClientSession>> = const { RefCell::new(None) };

@@ -19,7 +19,7 @@ pub fn session_rename_sheet(index: usize, name: &str) -> Result<(), JsError> {
             .sheets
             .iter()
             .enumerate()
-            .any(|(i, sh)| i != index && sh.name == name)
+            .any(|(i, sh)| i != index && sh.name.eq_ignore_ascii_case(name))
         {
             return Err(JsError::new("a sheet with that name already exists"));
         }
@@ -87,15 +87,9 @@ pub fn session_duplicate_sheet(index: usize) -> Result<usize, JsError> {
             Some(src) => src.clone(),
             None => return Err(JsError::new("no such sheet")),
         };
-        clone.id = SheetId(Id::from_parts(0x5348, 2000 + len as u64));
-        let base = clone.name.clone();
-        let mut n = 2;
-        let mut name = format!("{base} ({n})");
-        while session.workbook().sheets.iter().any(|sh| sh.name == name) {
-            n += 1;
-            name = format!("{base} ({n})");
-        }
-        clone.name = name;
+        clone.id = super::collab::new_sheet_id(len);
+        clone.name = casual_calc_transaction::sheet_copy_name(session.workbook(), &clone.name);
+        casual_calc_transaction::prepare_sheet_insert(session.workbook(), &mut clone);
         let at = index + 1;
         // Undoable + dirties + recalculates (the new name may resolve refs).
         session

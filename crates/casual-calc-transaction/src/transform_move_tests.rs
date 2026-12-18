@@ -711,6 +711,12 @@ fn the_refusal_surface_is_exactly_these_cases() {
     let after_removal: Vec<(String, SheetId)> = vec![names[0].clone(), follower];
     let cases: Vec<(&str, Operation, Operation, &crate::transform::SheetNames)> = vec![
         (
+            "insert/insert with equal IDs",
+            sheet_naming_removed.clone(),
+            sheet_naming_survivor.clone(),
+            &names,
+        ),
+        (
             "formula naming the removed sheet/remove sheet",
             naming_removed,
             Operation::RemoveSheet { index: 1 },
@@ -806,6 +812,8 @@ fn the_refusal_surface_is_exactly_these_cases() {
         "formula naming the removed sheet/remove sheet (Later)",
         "formula naming the sheet after the removed one, read after/remove sheet (Earlier)",
         "formula naming the sheet after the removed one, read after/remove sheet (Later)",
+        "insert/insert with equal IDs (Earlier)",
+        "insert/insert with equal IDs (Later)",
         "move/move nested bands (Earlier)",
         "move/move nested bands (Later)",
         "move/move overlapping bands (Earlier)",
